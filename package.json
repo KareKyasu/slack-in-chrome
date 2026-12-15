@@ -1,0 +1,9 @@
+{
+  "name": "slack-in-chrome",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/browser.mjs",
+    "browser:install": "playwright-core install chromium --no-shell"
+  },
+  "devDependencies": { "playwright-core": "1.66.0" }
+}

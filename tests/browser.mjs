@@ -1,9 +1,11 @@
+import { test, after } from 'node:test';
 import { chromium } from 'playwright-core';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 const folder = fileURLToPath(new URL('../', import.meta.url));
 const ctx = await chromium.launchPersistentContext('', {
   headless: true,
+  serviceWorkers: 'block',
   executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(),
   args: ['--disable-extensions-except=' + folder, '--load-extension=' + folder],
 });
@@ -59,6 +61,9 @@ const cases = [
         'https://app.slack.com:8443/client/T',
         'https://app.slack.com/signout',
         'https://acme.slack.com/logout',
+        '/help?skip_today=1',
+        '/signout?skip_today=1',
+        '/archives/COTHER?skip_today=1',
       ]
         .map((url) => anchor(url))
         .join(''),
@@ -76,42 +81,218 @@ const cases = [
     target,
   ],
 ];
-let failed = 0;
-try {
-  for (const [name, src, html, dst] of cases) {
-    const p = await ctx.newPage(),
-      logs = [],
-      requests = [];
-    p.on('console', (m) => logs.push(m.text()));
-    p.on('pageerror', (e) => logs.push('Error: ' + e));
-    await p.route('**/*', (route) => {
-      const u = route.request().url();
-      requests.push(u);
-      return route.fulfill({
-        contentType: 'text/html; charset=utf-8',
-        body:
-          '<!doctype html><body>' +
-          (u === src.split('#')[0] ? html : '<h1>landed</h1>') +
-          '</body>',
-      });
+after(() => ctx.close());
+const home = 'https://app.slack.com/client/T01234567';
+const label = 'このリンクをブラウザで開く';
+const ssb = 'https://acme.slack.com/ssb/redirect?example=1';
+cases.push(
+  ['messages', base.replace('/archives/', '/messages/'), panel + anchor(target), target],
+  ['home first', base, panel + anchor(home, 'Home') + anchor(target), target],
+  ['hidden first', base, panel + '<div hidden>' + anchor(home) + '</div>' + anchor(target), target],
+  ['ignore help', base, panel + anchor('/help?skip_today=1', 'Help') + anchor(target), target],
+  ['ambiguous', base, panel + anchor(target) + anchor(target.replace('p178', 'p179'))],
+  ['duplicate destination', base, panel + anchor(target) + anchor(target), target],
+  ['partial label', base, anchor(target, 'ヘルプ：' + label + '方法')],
+  ['unrelated home', base, panel + anchor(home, 'Home')],
+  [
+    'text changed',
+    base,
+    anchor(target, 'pending') +
+      '<script>setTimeout(()=>document.querySelector("a").firstChild.data="' +
+      label +
+      '",20)</script>',
+    target,
+  ],
+  ['localized panel', base, panel + anchor(target, 'Im Browser öffnen'), target],
+  ['hidden link', base, panel + '<div style="display:none">' + anchor(target) + '</div>'],
+  ['prefix is not a route', 'https://slack.com/app_redirect_other', panel + anchor(target)],
+);
+
+// Every request is fulfilled locally. The page's navigation listener is a
+// final safety net, so a regression never opens an installed desktop app.
+async function fixture(t, src, html, landing = '<h1>landed</h1>') {
+  const page = await ctx.newPage();
+  t.after(() => page.close());
+  const launches = [],
+    errors = [],
+    documents = [];
+  page.on('console', (m) => {
+    if (['BLOCKED', 'LAUNCH'].includes(m.text())) launches.push(m.text());
+  });
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.setDefaultTimeout(3500);
+  await page.route('**/*', (route) => {
+    const request = route.request();
+    if (!request.isNavigationRequest()) return route.fulfill({ status: 204 });
+    const u = request.url();
+    documents.push(u);
+    const body =
+      documents.length > 5 ? '<h1>cutoff</h1>' : u === src.split('#')[0] ? html : landing;
+    return route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><body>' + body + '<div id="ready"></div></body>',
     });
-    try {
-      await p.goto(src, { waitUntil: 'commit', timeout: 4000 });
-      if (dst) await p.waitForFunction((url) => location.href === url, dst, { timeout: 1900 });
-      else await p.waitForTimeout(140);
-      assert.equal(p.url(), dst || src);
-      if (html.includes(launch)) assert(logs.includes('BLOCKED'));
-      assert(!logs.includes('LAUNCH'));
-      assert(!logs.some((l) => l.startsWith('Error:')));
-      assert.equal(requests.length, dst ? 2 : 1);
-      console.log('PASS', name);
-    } catch (e) {
-      failed++;
-      console.log('FAIL', name, e.message, requests, logs);
-    }
-    await p.close();
-  }
-} finally {
-  await ctx.close();
+  });
+  await page.goto(src, { waitUntil: 'commit' });
+  return { page, launches, errors, documents };
 }
-process.exitCode = failed ? 1 : 0;
+
+async function settled(page) {
+  await page.waitForLoadState('load');
+  await page.locator('#ready').waitFor({ state: 'attached' });
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+}
+
+for (const [name, src, html, dst] of cases) {
+  test(name, async (t) => {
+    const { page, launches, errors, documents } = await fixture(t, src, html);
+    if (dst) await page.waitForFunction((url) => location.href === url, dst);
+    await settled(page);
+    assert.equal(page.url(), dst || src);
+    assert.deepEqual(launches, html.includes(launch) ? ['BLOCKED'] : []);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(
+      documents,
+      [src, ...(dst ? [dst] : [])].map((u) => u.split('#')[0]),
+    );
+  });
+}
+
+const guard = launch.slice(0, launch.indexOf('location.href')) + '</script>';
+test('explicit desktop link', async (t) => {
+  const { page, launches } = await fixture(
+    t,
+    base,
+    guard + anchor('slack://open?team=TTEST', 'Open Slack'),
+  );
+  await page.locator('a').click();
+  await settled(page);
+  assert.deepEqual(launches, ['LAUNCH']);
+});
+for (const auth of ['slack://TTEST/magic-login/placeholder', 'slack://signin?team=TTEST']) {
+  test('preserve ' + auth, async (t) => {
+    const { page, launches } = await fixture(
+      t,
+      ssb,
+      launch.replace('slack://open?team=TTEST', auth),
+    );
+    await settled(page);
+    assert.deepEqual(launches, ['LAUNCH']);
+  });
+}
+test('web client returns to the same handoff', async (t) => {
+  const { page, documents, launches } = await fixture(
+    t,
+    base,
+    panel + anchor(target) + launch,
+    '<script>location.replace(' + JSON.stringify(base) + ')</script>',
+  );
+  await page.waitForFunction(
+    () =>
+      location.pathname.startsWith('/archives/') &&
+      document.querySelector('#ready') &&
+      performance.getEntriesByType('navigation')[0].type === 'navigate' &&
+      document.referrer.includes('app.slack.com'),
+  );
+  await settled(page);
+  assert.equal(page.url(), base);
+  assert.equal(documents.length, 3);
+  assert(!launches.includes('LAUNCH'));
+});
+test('late browser choice and automatic launch after timeout', async (t) => {
+  const late = await fixture(t, base, '<div></div>');
+  const empty = await fixture(t, base, launch);
+  await Promise.all([settled(late.page), settled(empty.page)]);
+  await new Promise((resolve) => setTimeout(resolve, 8500));
+  await late.page.evaluate(
+    (html) => (document.querySelector('div').innerHTML = html),
+    panel + anchor(target),
+  );
+  await late.page.waitForURL(target);
+  await new Promise((resolve) => setTimeout(resolve, 7000));
+  assert.deepEqual(empty.launches, ['BLOCKED']); // Never replay a canceled URL.
+  await empty.page.evaluate(() => {
+    location.href = 'slack://open?team=TTEST';
+  });
+  await settled(empty.page);
+  assert.deepEqual(empty.launches, ['BLOCKED', 'LAUNCH']);
+});
+
+test('two distinct posts in the same tab', async (t) => {
+  const second = base.replace('p178', 'p179');
+  const nextTarget = target.replace('p178', 'p179');
+  const { page } = await fixture(t, base, panel + anchor(target));
+  await page.waitForURL(target);
+  await page.route(second, (r) =>
+    r.fulfill({ contentType: 'text/html; charset=utf-8', body: panel + anchor(nextTarget) }),
+  );
+  await page.goto(second, { waitUntil: 'commit' });
+  await page.waitForURL(nextTarget);
+});
+test('explicit JS-driven button', async (t) => {
+  const { page, launches } = await fixture(
+    t,
+    base,
+    guard + `<button onclick="location.href='slack://open?team=TTEST'">Open Slack</button>`,
+  );
+  await page.locator('button').click();
+  await settled(page);
+  assert.deepEqual(launches, ['LAUNCH']);
+});
+
+test('guard stores only a digest and timestamp, and reload can retry', async (t) => {
+  const { page, documents } = await fixture(
+    t,
+    base,
+    panel + anchor(target),
+    '<script>location.replace(' + JSON.stringify(base) + ')</script>',
+  );
+  await page.waitForFunction(
+    () => document.referrer.includes('app.slack.com') && !!document.querySelector('#ready'),
+  );
+  await settled(page);
+  const stored = await page.evaluate(() => Object.values(sessionStorage));
+  assert.equal(stored.length, 1);
+  assert.match(stored[0], /^[A-Za-z0-9+/]{43}=:\d{13}$/);
+  await page.route(target.split('#')[0], (r) =>
+    r.fulfill({ contentType: 'text/html', body: '<h1>Success</h1>' }),
+  );
+  await page.reload({ waitUntil: 'commit' });
+  await page.waitForURL(target);
+  assert.equal(documents.filter((url) => url === base).length, 3);
+});
+
+test('redirect with document cookies disabled', async (t) => {
+  const page = await ctx.newPage();
+  t.after(() => page.close());
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send('Emulation.setDocumentCookieDisabled', { disabled: true });
+  await page.route('**/*', (route) =>
+    route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: route.request().url() === base ? panel + anchor(target) : 'landed',
+    }),
+  );
+  await page.goto(base, { waitUntil: 'commit' });
+  await page.waitForURL(target);
+});
+
+test('nested frames do not control the top-level browser choice', async (t) => {
+  const { page } = await fixture(
+    t,
+    base,
+    '<iframe srcdoc="' + (panel + anchor(target)).replaceAll('"', '&quot;') + '"></iframe>',
+  );
+  await settled(page);
+  assert.equal(page.url(), base);
+  assert.equal(page.frames()[1].url(), 'about:srcdoc');
+});
+
+test('localized Slack browser handoff', async (t) => {
+  const dest = 'https://slack.com/ssb/redirect?skip_today=1&example=test';
+  const { page } = await fixture(t, base, panel + anchor(dest, 'Ouvrir dans le navigateur'));
+  await page.waitForURL(dest);
+});

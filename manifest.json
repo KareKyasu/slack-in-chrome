@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
+  "minimum_chrome_version": "102",
   "name": "Slackをブラウザで開く",
-  "version": "1.0.0",
-  "description": "Slackの起動画面で「このリンクをブラウザで開く」を自動で選び、同じタブで目的のページへ進みます。",
+  "version": "1.1.0",
+  "description": "Slackの起動画面で「このリンクをブラウザで開く」を自動で選び、同じタブで目的のページへ進む非公式の拡張機能です。",
   "icons": {
     "16": "icon16.png",
     "32": "icon32.png",
