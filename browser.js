@@ -8,7 +8,10 @@
   const panel = '[data-qa="ssb_redirect_loading_page"]';
   const label =
     /^(?:このリンクをブラウザー?で開く|open (?:this |the )?link in (?:your |a |the )?browser)$/i;
-  const channel = /^\/(?:archives|messages)\/([CDG][A-Z0-9]+)(?:\/|$)/.exec(here.pathname)?.[1];
+  const source = /^\/(?:archives|messages)\/([CDG][A-Z0-9]+)(?:\/p(\d{10})(\d{6}))?(?:\/|$)/.exec(
+    here.pathname,
+  );
+  const [, channel, seconds, micros] = source || [];
 
   // Keep at most one digest and timestamp per tab and origin. Comparing the
   // source avoids suppressing a second, different permalink in a quick sequence.
@@ -57,7 +60,12 @@
     const named = label.test(link.textContent.trim().replace(/\s+/g, ' '));
     const inPanel = link.closest(panel);
     // Unknown languages need Slack's panel AND a destination-specific signal.
-    const matchesChannel = web && channel && url.pathname.split('/').includes(channel);
+    const segments = url.pathname.split('/');
+    const matchesChannel = web && channel && segments.includes(channel);
+    const matchesPost =
+      matchesChannel &&
+      seconds &&
+      (segments.includes('p' + seconds + micros) || segments.includes(seconds + '.' + micros));
     if (!named && !(inPanel && (skip || matchesChannel))) return;
     if (
       link.closest('[hidden], [aria-hidden="true"], [inert]') ||
@@ -65,7 +73,10 @@
       getComputedStyle(link).visibility !== 'visible'
     )
       return;
-    return { href: url.href, priority: named ? (inPanel ? 3 : 2) : 1 };
+    // Rank the original destination ahead of label and placement hints.
+    const match = samePath || matchesPost ? 2 : matchesChannel ? 1 : 0;
+    const hint = named ? (inPanel ? 3 : 2) : 1;
+    return { href: url.href, match, hint };
   }
 
   const lifetime = new AbortController();
@@ -86,16 +97,20 @@
       document.readyState === 'loading'
     )
       return;
-    let best = 0;
-    const choices = new Set();
+    // Strict comparisons retain the first visible link in document order on ties.
+    let best;
     for (const link of document.querySelectorAll('a[href]')) {
       const result = candidate(link);
-      if (!result || result.priority < best) continue;
-      if (result.priority > best) choices.clear();
-      best = result.priority;
-      choices.add(result.href);
+      if (!result) continue;
+      if (
+        !best ||
+        result.match > best.match ||
+        (result.match === best.match && result.hint > best.hint)
+      ) {
+        best = result;
+      }
     }
-    if (choices.size !== 1) return;
+    if (!best) return;
     finished = true;
     try {
       if (fingerprint) sessionStorage.setItem(stamp, fingerprint + ':' + Date.now());
@@ -103,7 +118,7 @@
       // The browser may deny site storage.
     }
     observer.disconnect();
-    location.replace(choices.values().next().value);
+    location.replace(best.href);
   }
 
   function onNavigate(event) {

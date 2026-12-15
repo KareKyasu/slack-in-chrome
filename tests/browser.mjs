@@ -90,7 +90,57 @@ cases.push(
   ['home first', base, panel + anchor(home, 'Home') + anchor(target), target],
   ['hidden first', base, panel + '<div hidden>' + anchor(home) + '</div>' + anchor(target), target],
   ['ignore help', base, panel + anchor('/help?skip_today=1', 'Help') + anchor(target), target],
-  ['ambiguous', base, panel + anchor(target) + anchor(target.replace('p178', 'p179'))],
+  [
+    'matching post first',
+    base,
+    panel + anchor(target) + anchor(target.replace('p178', 'p179')),
+    target,
+  ],
+  [
+    'matching post last',
+    base,
+    panel + anchor(target.replace('p178', 'p179')) + anchor(target),
+    target,
+  ],
+  [
+    'timestamp form',
+    base,
+    panel +
+      anchor(target.replace('p178', 'p179')) +
+      anchor(target.replace('p1782570000111222', '1782570000.111222')),
+    target.replace('p1782570000111222', '1782570000.111222'),
+  ],
+  [
+    'matching channel',
+    base,
+    panel + anchor(target.replace('C01234567', 'COTHER')) + anchor(target.replace('p178', 'p179')),
+    target.replace('p178', 'p179'),
+  ],
+  [
+    'same priority picks first',
+    ssb,
+    panel + anchor(target) + anchor(target.replace('p178', 'p179')),
+    target,
+  ],
+  [
+    'same priority reversed',
+    ssb,
+    panel + anchor(target.replace('p178', 'p179')) + anchor(target),
+    target.replace('p178', 'p179'),
+  ],
+  [
+    'same path skip',
+    base,
+    panel + anchor(home) + anchor('?skip_today=1', 'Autre'),
+    base + '?skip_today=1',
+  ],
+  [
+    'hidden exact post ignored',
+    base,
+    panel + '<div hidden>' + anchor(target) + '</div>' + anchor(target.replace('p178', 'p179')),
+    target.replace('p178', 'p179'),
+  ],
+
   ['duplicate destination', base, panel + anchor(target) + anchor(target), target],
   ['partial label', base, anchor(target, 'ヘルプ：' + label + '方法')],
   ['unrelated home', base, panel + anchor(home, 'Home')],
