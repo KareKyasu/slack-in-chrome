@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Slackをブラウザで開く",
+  "version": "1.0.0",
+  "description": "Slackの起動画面で「このリンクをブラウザで開く」を自動で選び、同じタブで目的のページへ進みます。",
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_scripts": [{
+    "matches": [
+      "https://*.slack.com/archives/*",
+      "https://*.slack.com/ssb/redirect*",
+      "https://*.slack.com/app_redirect*",
+      "https://*.slack.com/messages/*"
+    ],
+    "js": ["browser.js"],
+    "run_at": "document_start"
+  }]
+}
