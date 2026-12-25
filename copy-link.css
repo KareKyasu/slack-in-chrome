@@ -1,0 +1,47 @@
+button.slack-in-chrome-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: -3px;
+  box-sizing: border-box;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  margin: 0 3px 0 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  opacity: .8;
+  cursor: pointer;
+}
+
+button.slack-in-chrome-copy svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+button.slack-in-chrome-copy:hover,
+button.slack-in-chrome-copy:focus-visible {
+  opacity: 1;
+  background: rgba(128, 128, 128, .2);
+}
+
+button.slack-in-chrome-copy:focus-visible {
+  outline: 2px solid currentColor;
+}
+
+button.slack-in-chrome-copy[data-state="success"] {
+  color: #15966c;
+  opacity: 1;
+}
+
+button.slack-in-chrome-copy[data-state="error"] {
+  color: #e04157;
+  opacity: 1;
+}

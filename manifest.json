@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "minimum_chrome_version": "102",
   "name": "Slackをブラウザで開く",
-  "version": "1.1.0",
-  "description": "Slackの起動画面で「このリンクをブラウザで開く」を自動で選び、同じタブで目的のページへ進む非公式の拡張機能です。",
+  "version": "1.2.0",
+  "description": "Slackのリンクを同じタブでブラウザ版に開き、投稿者名と時刻の間にリンクをコピーするボタンを表示します。非公式の拡張機能です。",
   "icons": {
     "16": "icon16.png",
     "32": "icon32.png",
@@ -19,5 +19,10 @@
     ],
     "js": ["browser.js"],
     "run_at": "document_start"
+  }, {
+    "matches": ["https://app.slack.com/client/*"],
+    "js": ["copy-link.js"],
+    "css": ["copy-link.css"],
+    "run_at": "document_idle"
   }]
 }

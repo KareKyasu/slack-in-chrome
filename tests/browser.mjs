@@ -346,3 +346,93 @@ test('localized Slack browser handoff', async (t) => {
   const { page } = await fixture(t, base, panel + anchor(dest, 'Ouvrir dans le navigateur'));
   await page.waitForURL(dest);
 });
+
+const reply = base.replace('p178', 'p179') + '?thread_ts=1782570000.111222&cid=C01234567';
+const sender = '<span data-qa="message_sender"><button>Alex</button></span>';
+const time = (url) => '<a class="c-link c-timestamp" href="' + url + '">昨日 18:32</a>';
+const message = (url) => '<div data-qa="message_content">' + sender + ' ' + time(url) + '<br>text</div>';
+const copy = 'button.slack-in-chrome-copy';
+
+test('always visible between name and timestamp, copies only the selected permalink', async (t) => {
+  const { page, errors } = await fixture(t, home, message(base) + message(reply));
+  await settled(page);
+  const buttons = page.locator(copy);
+  assert.equal(await buttons.count(), 2);
+  assert.equal(await page.locator('[data-qa="message_sender"] + ' + copy + ' + a.c-timestamp').count(), 2);
+  assert(await buttons.first().isVisible());
+  await page.evaluate(() => {
+    document.body.addEventListener('click', () => document.body.dataset.clicked = 'yes');
+  });
+  await buttons.first().click();
+  await page.getByRole('button', { name: 'リンクをコピーしました' }).waitFor();
+  // Exercise the click with normal Chrome permissions before enabling test readback.
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: home });
+  t.after(() => ctx.clearPermissions());
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base);
+  await buttons.last().press('Enter');
+  await page.locator(copy + '[data-state="success"]').nth(1).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), reply);
+  assert.equal(await page.locator('body').getAttribute('data-clicked'), null);
+  assert.equal(page.url(), home);
+  await page.locator(copy + '[data-state="success"]').first().waitFor({ state: 'hidden' });
+  assert.equal(await page.getByRole('button', { name: 'リンクをコピー', exact: true }).count(), 2);
+  assert.deepEqual(errors, []);
+});
+
+test('late, re-rendered and recycled Slack rows keep one up-to-date button', async (t) => {
+  const { page } = await fixture(t, home, '<main></main>');
+  await settled(page);
+  await page.locator('main').evaluate((el, html) => el.innerHTML = html, '<div>' + message(base) + '</div>');
+  const button = page.locator(copy);
+  await button.waitFor();
+  const link = page.locator('a.c-timestamp');
+  await link.evaluate((a, url) => a.href = url, reply);
+  await button.click();
+  await page.locator(copy + '[data-state="success"]').waitFor();
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: home });
+  t.after(() => ctx.clearPermissions());
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), reply);
+  await link.evaluate((a) => a.removeAttribute('href'));
+  await button.waitFor({ state: 'detached' });
+  await link.evaluate((a, url) => a.href = url, base);
+  await button.waitFor();
+  await page.locator('[data-qa="message_content"]').evaluate((el, html) => el.innerHTML = html, sender + time(reply));
+  await button.waitFor();
+  assert.equal(await button.count(), 1);
+  await page.locator('[data-qa="message_sender"]').evaluate((el) => el.remove());
+  await button.waitFor({ state: 'detached' });
+});
+
+test('skip body links, compact timestamps without names and non-message URLs', async (t) => {
+  const { page } = await fixture(t, home,
+    '<div data-qa="message_content">' + sender + anchor(base) + '</div>' +
+    '<div class="c-message_kit__gutter__left">' + time(reply) + '</div>' +
+    '<div data-qa="message_content">' + time(base) + '</div>' +
+    message(base.replace('.com/', '.com.example.org/')) + message(home) +
+    message(base.replace('https:', 'http:')) + message('javascript:void(0)') +
+    message(base.split('/p')[0]) + message(base)
+  );
+  await settled(page);
+  assert.equal(await page.locator(copy).count(), 1);
+  assert.equal(await page.locator(copy + ' + a').getAttribute('href'), base);
+});
+
+test('copy buttons are limited to the web client', async (t) => {
+  for (const url of [base, home.replace('app.slack.com', 'example.org')]) {
+    const { page } = await fixture(t, url, message(base));
+    await settled(page);
+    assert.equal(await page.locator(copy).count(), 0);
+  }
+});
+
+test('denied clipboard access shows an error and restores the button', async (t) => {
+  const { page } = await fixture(t, home, message(base));
+  await settled(page);
+  // With only read permission granted, Chromium denies writes.
+  await ctx.grantPermissions(['clipboard-read'], { origin: home });
+  t.after(() => ctx.clearPermissions());
+  await page.locator(copy).click();
+  await page.getByRole('button', { name: /コピーできませんでした/ }).waitFor();
+  await page.getByRole('button', { name: 'リンクをコピー', exact: true }).waitFor();
+  assert.equal(page.url(), home);
+});
